@@ -1,0 +1,8 @@
+# Test configuration. The Gradle build copies this file to tests/Config.toml, which git ignores, before it runs the
+# tests. To run `bal test` outside Gradle, run the Gradle tests once first.
+
+[ballerina.observe]
+metricsEnabled = true
+metricsReporter = "none"
+tracingEnabled = true
+tracingProvider = "mock"

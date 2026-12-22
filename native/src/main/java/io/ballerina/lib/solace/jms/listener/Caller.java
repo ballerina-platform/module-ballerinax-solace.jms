@@ -19,9 +19,14 @@
 package io.ballerina.lib.solace.jms.listener;
 
 import io.ballerina.lib.solace.jms.CommonUtils;
+import io.ballerina.lib.solace.jms.observability.SolaceJmsEventObserver;
+import io.ballerina.lib.solace.jms.observability.SolaceJmsPendingWork;
+import io.ballerina.lib.solace.jms.observability.SolaceJmsTracingUtil;
+import io.ballerina.runtime.api.Environment;
 import io.ballerina.runtime.api.values.BMap;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
+import io.ballerina.runtime.observability.ObserverContext;
 
 import java.util.Objects;
 
@@ -39,22 +44,32 @@ public class Caller {
     private Caller() {
     }
 
-    public static Object commit(BObject caller) {
+    public static Object commit(Environment env, BObject caller) {
+        SolaceJmsEventObserver observer = SolaceJmsEventObserver.of(caller);
+        ObserverContext callContext = SolaceJmsTracingUtil.startCall(env, observer);
         Session nativeSession = (Session) caller.getNativeData(NATIVE_SESSION);
+        SolaceJmsPendingWork work = observer.beginTransactionEnd();
         try {
             nativeSession.commit();
+            SolaceJmsTracingUtil.traceTransactionEnd(callContext, observer.committed(work, null), false, work);
         } catch (JMSException exception) {
+            SolaceJmsTracingUtil.traceTransactionEnd(callContext, observer.committed(work, exception), true, work);
             return CommonUtils.createError(
                     String.format("Error while committing the transaction: %s", exception.getMessage()), exception);
         }
         return null;
     }
 
-    public static Object rollback(BObject caller) {
+    public static Object rollback(Environment env, BObject caller) {
+        SolaceJmsEventObserver observer = SolaceJmsEventObserver.of(caller);
+        ObserverContext callContext = SolaceJmsTracingUtil.startCall(env, observer);
         Session nativeSession = (Session) caller.getNativeData(NATIVE_SESSION);
+        SolaceJmsPendingWork work = observer.beginTransactionEnd();
         try {
             nativeSession.rollback();
+            SolaceJmsTracingUtil.traceTransactionEnd(callContext, observer.rolledBack(work, null), false, work);
         } catch (JMSException exception) {
+            observer.rolledBack(work, exception);
             return CommonUtils.createError(
                     String.format("Error while rolling back the transaction: %s", exception.getMessage()),
                     exception);
@@ -62,11 +77,24 @@ public class Caller {
         return null;
     }
 
-    public static Object ack(BMap<BString, Object> message) {
+    public static Object ack(Environment env, BObject caller, BMap<BString, Object> message) {
+        ObserverContext callContext = SolaceJmsTracingUtil.startCall(env, SolaceJmsEventObserver.of(caller));
+        // The acknowledgement goes to the session the message came from
+        SolaceJmsEventObserver observer = SolaceJmsEventObserver.of(message);
         try {
             Object nativeMessage = message.getNativeData(NATIVE_MESSAGE);
             if (Objects.nonNull(nativeMessage)) {
-                ((Message) nativeMessage).acknowledge();
+                Message jmsMessage = (Message) nativeMessage;
+                SolaceJmsPendingWork work = observer.beginAcknowledge();
+                try {
+                    jmsMessage.acknowledge();
+                } catch (JMSException exception) {
+                    SolaceJmsTracingUtil.traceAcknowledge(callContext, jmsMessage,
+                            observer.acknowledged(work, exception), work);
+                    throw exception;
+                }
+                SolaceJmsTracingUtil.traceAcknowledge(callContext, jmsMessage, observer.acknowledged(work, null),
+                        work);
             }
         } catch (JMSException exception) {
             return CommonUtils.createError(

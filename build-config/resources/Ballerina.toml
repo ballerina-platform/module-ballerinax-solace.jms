@@ -1,5 +1,5 @@
 [package]
-distribution = "2201.14.0"
+distribution = "2201.14.2"
 org = "ballerinax"
 name = "solace.jms"
 version = "@toml.version@"
@@ -9,6 +9,9 @@ keywords = ["solace", "messaging", "network", "pubsub", "jms", "Vendor/Solace", 
 icon = "icon.png"
 repository = "https://github.com/ballerina-platform/module-ballerinax-solace.jms"
 include = ["metadata/**"]
+
+[build-options]
+observabilityIncluded = true
 
 [platform.java25]
 graalvmCompatible = true

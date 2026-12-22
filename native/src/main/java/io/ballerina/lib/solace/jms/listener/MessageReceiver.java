@@ -18,6 +18,10 @@
 
 package io.ballerina.lib.solace.jms.listener;
 
+import io.ballerina.lib.solace.jms.observability.SolaceJmsEventObserver;
+import io.ballerina.lib.solace.jms.observability.SolaceJmsObservabilityConstants;
+import io.ballerina.lib.solace.jms.observability.SolaceJmsPendingWork;
+
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -40,27 +44,34 @@ public class MessageReceiver implements MessageListener {
     private final Session session;
     private final MessageConsumer consumer;
     private final MessageDispatcher messageDispatcher;
+    private final SolaceJmsEventObserver observer;
 
-    public MessageReceiver(Session session, MessageConsumer consumer, MessageDispatcher messageDispatcher) {
+    public MessageReceiver(Session session, MessageConsumer consumer, MessageDispatcher messageDispatcher,
+                           SolaceJmsEventObserver observer) {
         this.session = session;
         this.consumer = consumer;
         this.messageDispatcher = messageDispatcher;
+        this.observer = observer;
     }
 
     @Override
     public void onMessage(Message message) {
+        SolaceJmsPendingWork work = observer.received(message);
         if (closed.get()) {
+            observer.skipped(SolaceJmsObservabilityConstants.NONE);
+            observer.listenerReturned();
             return;
         }
         Semaphore semaphore = new Semaphore(0);
         OnMsgCallback callback = new OnMsgCallback(semaphore);
-        this.messageDispatcher.onMessage(message, callback);
+        this.messageDispatcher.onMessage(message, callback, work);
         try {
             semaphore.acquire();
         } catch (InterruptedException e) {
             this.messageDispatcher.onError(e);
             Thread.currentThread().interrupt();
         }
+        observer.listenerReturned();
     }
 
     public void consume() throws JMSException {
@@ -87,6 +98,8 @@ public class MessageReceiver implements MessageListener {
             closer.join(stopTimeout);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        } finally {
+            observer.closed();
         }
     }
 }

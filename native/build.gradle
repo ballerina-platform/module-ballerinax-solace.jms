@@ -41,8 +41,16 @@ dependencies {
         exclude group: 'org.apache.geronimo.specs', module: 'geronimo-jms_2.0_spec'
     }
     implementation group: 'javax.jms', name: 'javax.jms-api', version: "${jmsApiVersion}"
+    compileOnly group: 'io.opentelemetry', name: 'opentelemetry-api', version: "${openTelemetryVersion}"
+    compileOnly group: 'io.opentelemetry', name: 'opentelemetry-context', version: "${openTelemetryVersion}"
 
     testImplementation group: 'org.testng', name: 'testng', version: "${testngVersion}"
+    testImplementation group: 'io.opentelemetry', name: 'opentelemetry-api', version: "${openTelemetryVersion}"
+    testImplementation group: 'io.opentelemetry', name: 'opentelemetry-context', version: "${openTelemetryVersion}"
+}
+
+jacoco {
+    toolVersion = "${jacocoVersion}"
 }
 
 tasks.withType(JavaCompile) {
@@ -64,6 +72,15 @@ test {
         destinationFile = layout.buildDirectory.file("coverage-reports/jacoco.exec").get().asFile
     }
 }
+
+jacocoTestReport {
+    dependsOn test
+    reports {
+        xml.required = true
+    }
+}
+
+test.finalizedBy jacocoTestReport
 
 spotbugsMain {
     def classLoader = plugins["com.github.spotbugs"].class.classLoader

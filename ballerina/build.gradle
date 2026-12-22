@@ -58,8 +58,14 @@ ballerina {
     packageOrganization = packageOrg
     module = packageName
     langVersion = ballerinaLangVersion
-    testCoverageParam = "--code-coverage --coverage-format=xml"
+    testCoverageParam = "--code-coverage --coverage-format=xml --includes=io.ballerina.lib.solace.jms.*"
     platform = "java25"
+}
+
+// The mock tracer cannot return spans in a GraalVM native image, so the tests that read spans run on the JVM only.
+if (project.hasProperty('balGraalVMTest')) {
+    def disabledGroups = [project.findProperty('disable'), 'observability-spans'].findAll { it }.join(',')
+    project.ext.set('disable', disabledGroups)
 }
 
 configurations {
@@ -222,8 +228,38 @@ task stopSolaceServer() {
     }
 }
 
+// The build may replace or delete tests/Config.toml only while it is exactly what the build last copied there, or the
+// template itself. Any other content is the developer's own.
+def testConfigSource = file("${project.projectDir}/tests/resources/config-test.toml")
+def testConfig = file("${project.projectDir}/tests/Config.toml")
+def testConfigRecord = file("${project.projectDir}/build/copied-test-config.toml")
+def isTestConfigFromBuild = {
+    testConfig.text == testConfigSource.text ||
+            (testConfigRecord.exists() && testConfig.text == testConfigRecord.text)
+}
+
+tasks.register('copyTestConfig') {
+    description = 'Copies the test configuration to tests/Config.toml, from which bal test reads it.'
+    inputs.file(testConfigSource)
+    outputs.file(testConfig)
+    onlyIf { !testConfig.exists() || isTestConfigFromBuild() }
+    doLast {
+        testConfig.text = testConfigSource.text
+        testConfigRecord.parentFile.mkdirs()
+        testConfigRecord.text = testConfigSource.text
+    }
+}
+
+// The tests read their metrics and spans through ballerinai/observe, which the runtime only has once the stdlibs are copied
+updateTomlFiles.dependsOn copyStdlibs
+
 clean {
     delete 'build'
+    doFirst {
+        if (testConfig.exists() && isTestConfigFromBuild()) {
+            project.delete(testConfig)
+        }
+    }
 }
 
 build.dependsOn unpackJballerinaTools
@@ -231,7 +267,9 @@ build.dependsOn copyToLib
 build.dependsOn ":${packageName}-native:build"
 build.dependsOn ":${packageName}-compiler-plugin:build"
 build.dependsOn generatePomFileForMavenPublication
+build.mustRunAfter copyTestConfig
 
+test.dependsOn copyTestConfig
 test.dependsOn ":${packageName}-native:build"
 test.dependsOn ":${packageName}-compiler-plugin:build"
 test.dependsOn unpackJballerinaTools

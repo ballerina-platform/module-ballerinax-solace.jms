@@ -21,6 +21,8 @@ module io.ballerina.lib.solace.jms {
     requires io.ballerina.lang.value;
     requires javax.jms.api;
     requires sol.jms;
+    requires static io.opentelemetry.api;
+    requires java.logging;
     requires java.naming;
 
     exports io.ballerina.lib.solace.jms;

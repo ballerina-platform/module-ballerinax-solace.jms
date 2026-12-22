@@ -22,6 +22,9 @@ import com.solacesystems.jms.SolConnectionFactory;
 import com.solacesystems.jms.SolJmsUtility;
 import io.ballerina.lib.solace.jms.CommonUtils;
 import io.ballerina.lib.solace.jms.config.ConnectionConfiguration;
+import io.ballerina.lib.solace.jms.consumer.Durability;
+import io.ballerina.lib.solace.jms.observability.SolaceJmsEventObserver;
+import io.ballerina.lib.solace.jms.observability.SolaceJmsObservabilityConstants;
 import io.ballerina.runtime.api.Environment;
 import io.ballerina.runtime.api.values.BError;
 import io.ballerina.runtime.api.values.BMap;
@@ -58,7 +61,9 @@ public class Listener {
     private Listener() {}
 
     public static Object init(BObject bListener, BString url, BMap<BString, Object> config) {
+        SolaceJmsEventObserver observer = SolaceJmsEventObserver.forListener(url.getValue());
         try {
+            observer.attach(bListener);
             ConnectionConfiguration connConfig = new ConnectionConfiguration(config);
             Hashtable<String, Object> connectionProps = CommonUtils.buildConnectionProperties(
                     url.getValue(), connConfig);
@@ -68,12 +73,14 @@ public class Listener {
             CommonUtils.applyConnectionFactorySettings(connectionFactory, connConfig);
             CommonUtils.applyFlowControlSettings(connectionFactory, connConfig);
             Connection connection = connectionFactory.createConnection();
+            observer.watch(connection);
             bListener.addNativeData(NATIVE_CONNECTION, connection);
             // Identity-based: membership must mean "the exact same service object", not "an object that
             // happens to be equal" - see attach()'s duplicate-attach guard.
             bListener.addNativeData(NATIVE_SERVICE_LIST, Collections.newSetFromMap(new IdentityHashMap<>()));
             bListener.addNativeData(NATIVE_DIRECT_TRANSPORT, connConfig.directTransport());
         } catch (Exception e) {
+            observer.closed();
             return CommonUtils.createError(String.format("Failed to initialize listener: %s", e.getMessage()), e);
         }
         return null;
@@ -100,8 +107,11 @@ public class Listener {
             }
             Session session = connection.createSession(transacted, jmsAckMode);
             MessageConsumer consumer = ListenerUtils.createConsumer(session, svcConfig);
-            MessageDispatcher messageDispatcher = new MessageDispatcher(env.getRuntime(), nativeService, session);
-            MessageReceiver receiver = new MessageReceiver(session, consumer, messageDispatcher);
+            SolaceJmsEventObserver observer = createServiceObserver(SolaceJmsEventObserver.of(bListener), svcConfig,
+                    jmsAckMode, directTransport);
+            MessageDispatcher messageDispatcher = new MessageDispatcher(env.getRuntime(), nativeService, session,
+                    observer);
+            MessageReceiver receiver = new MessageReceiver(session, consumer, messageDispatcher, observer);
             bService.addNativeData(NATIVE_SERVICE, nativeService);
             bService.addNativeData(NATIVE_RECEIVER, receiver);
             serviceList.add(bService);
@@ -116,6 +126,22 @@ public class Listener {
             return CommonUtils.createError(String.format("Failed to attach service to listener: %s", errorMsg), e);
         }
         return null;
+    }
+
+    private static SolaceJmsEventObserver createServiceObserver(SolaceJmsEventObserver listenerObserver,
+                                                                ServiceConfig svcConfig, int jmsAckMode,
+                                                                boolean directTransport) {
+        return switch (svcConfig) {
+            case QueueConfig queue -> listenerObserver.forService(queue.queueName(),
+                    SolaceJmsObservabilityConstants.DESTINATION_KIND_QUEUE, null,
+                    SolaceJmsEventObserver.settlementOf(jmsAckMode, false,
+                            SolaceJmsEventObserver.Settlement.ON_RETURN));
+            case TopicConfig topic -> listenerObserver.forService(topic.topicName(),
+                    SolaceJmsObservabilityConstants.DESTINATION_KIND_TOPIC, topic.subscriberName(),
+                    SolaceJmsEventObserver.settlementOf(jmsAckMode,
+                            directTransport && Durability.TEMPORARY.name().equals(topic.durability()),
+                            SolaceJmsEventObserver.Settlement.ON_RETURN));
+        };
     }
 
     static int getJmsAckMode(String ackMode) {
@@ -178,6 +204,8 @@ public class Listener {
             return CommonUtils.createError(
                     String.format(
                             "Error occurred while gracefully stopping the Ballerina Solace listener: %s", errorMsg), e);
+        } finally {
+            SolaceJmsEventObserver.of(bListener).closed();
         }
         return null;
     }
@@ -197,6 +225,8 @@ public class Listener {
             return CommonUtils.createError(
                     String.format("Error occurred while gracefully stopping the Ballerina Solace listener: %s",
                             errorMsg), e);
+        } finally {
+            SolaceJmsEventObserver.of(bListener).closed();
         }
         return null;
     }

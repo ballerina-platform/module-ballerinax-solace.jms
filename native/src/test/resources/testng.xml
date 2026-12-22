@@ -4,6 +4,8 @@
     <test name="Solace JMS native tests">
         <classes>
             <class name="io.ballerina.lib.solace.jms.CommonUtilsConnectionSettingsTest"/>
+            <class name="io.ballerina.lib.solace.jms.observability.SolaceJmsEventObserverTest"/>
+            <class name="io.ballerina.lib.solace.jms.observability.SolaceJmsTracingUtilTest"/>
         </classes>
     </test>
 </suite>
